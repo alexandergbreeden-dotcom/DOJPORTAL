@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: san-andreas-doj
+    runtime: node
+    plan: 0.5c-512mb
+    numInstances: 1
+    buildCommand: node --check server.mjs
+    startCommand: node server.mjs
+    healthCheckPath: /healthz
+    disk:
+      name: justice-records
+      mountPath: /opt/render/project/src/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24.24.0"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: DISCORD_GUILD_ID
+        sync: false
+      - key: DISCORD_OS_ROLE_ID
+        sync: false
