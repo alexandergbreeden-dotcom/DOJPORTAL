@@ -43,8 +43,9 @@ if(!s.restrictedPortalMigration){
  s.restrictedPortalMigration=true;s.rev++;save()
 }
 const cfg={client:E.DISCORD_CLIENT_ID,secret:E.DISCORD_CLIENT_SECRET};
-const frameAncestors=E.PORTAL_FRAME_ANCESTORS?.trim()||"*";
-if(!/^[a-zA-Z0-9*' ._:/-]+$/.test(frameAncestors))throw Error('Invalid PORTAL_FRAME_ANCESTORS.');
+const configuredFrames=E.PORTAL_FRAME_ANCESTORS?.trim()||"";
+const frameAncestors=configuredFrames==="*"?"":configuredFrames;
+if(frameAncestors&&!/^[a-zA-Z0-9*' ._:/-]+$/.test(frameAncestors))throw Error('Invalid PORTAL_FRAME_ANCESTORS.');
 const tabletCodes=new Map();
 const pending=new Map(),token=()=>randomBytes(32).toString('hex'),hash=v=>createHash('sha256').update(v).digest('hex');
 db.exec('CREATE TABLE IF NOT EXISTS remembered_sessions(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, expires INTEGER NOT NULL)');
@@ -1520,16 +1521,27 @@ http.createServer(async(req,res)=>{
  const cookies=Object.fromEntries((req.headers.cookie||'').split(/; */).map(x=>x.split('=')));
  res.setHeader('Cache-Control','private, no-store');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');
  const nonce=token();
- res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'nonce-"+nonce+"'; object-src 'none'; frame-ancestors "+frameAncestors+"; base-uri 'none'; form-action 'self'");
+ const policy="default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'nonce-"+nonce+"'; object-src 'none'; base-uri 'none'; form-action 'self'";
+ const csp=policy+(frameAncestors?"; frame-ancestors "+frameAncestors:"");
+ res.setHeader('Content-Security-Policy',csp);
  try{
-  if(req.method==='GET'&&req.url==='/healthz')return send(200,{ok:true});
+  if(['GET','HEAD'].includes(req.method)&&req.url==='/healthz')return send(200,{ok:true});
   if(req.headers.host!==mainHost){
-   if(req.method==='GET'&&origin==='https://www.empire-doj.com'&&['empire-doj.com','empire-doj-portal.onrender.com'].includes(req.headers.host)&&/^\/(?![\/\\])/.test(req.url))return go(origin+req.url);
+   if(['GET','HEAD'].includes(req.method)&&origin==='https://www.empire-doj.com'&&['empire-doj.com','empire-doj-portal.onrender.com'].includes(req.headers.host)&&/^\/(?![\/\\])/.test(req.url)){if(!frameAncestors)res.removeHeader('Content-Security-Policy');return go(origin+req.url)};
    return send(400,{error:'Use the configured portal address.'})
   }
   const url=new URL(req.url,origin),path=url.pathname,get=req.method==='GET';
   const u=visitor(sessions.get(cookies.sid));
-  if(get&&path==='/')return send(200,pageSource(u).replaceAll('%%NONCE%%',nonce),'text/html');
+  if((get||req.method==='HEAD')&&path==='/'){
+   // Tablet browsers sometimes reject any CSP response header on their frameability probe.
+   // Apply equivalent script/resource controls in the first HTML metadata element instead.
+   // An explicitly configured embedding allowlist must remain an HTTP header.
+   if(!frameAncestors)res.removeHeader('Content-Security-Policy');
+   if(req.method==='HEAD')return send(200,'','text/html');
+   const html=pageSource(u).replaceAll('%%NONCE%%',nonce);
+   const meta='<meta http-equiv="Content-Security-Policy" content="'+policy+'">';
+   return send(200,html.replace(/<html(?:\s[^>]*)?>/i,m=>m+meta),'text/html')
+  }
   if(get&&path==='/api/access')return send(200,{authorized:approved(s,u)});
   const emitPNG=async(c,d,stillAllowed)=>{
    let png;try{png=await filingEngine.png(c,d)}catch{return send(503,'Could not generate image. Try again or use Print / PDF.','text/plain')}
